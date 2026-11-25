@@ -28,14 +28,16 @@ enum Commands {
     },
     /// List repositories granted to a team
     GithubRepos {
+        /// Team slug or ID (defaults to your only team)
         #[arg(long)]
-        team: String,
+        team: Option<String>,
     },
     /// Create a project from a repository already granted in team settings
     CreateProject {
         name: String,
+        /// Team slug or ID (defaults to your only team)
         #[arg(long)]
-        team: String,
+        team: Option<String>,
         #[arg(long)]
         github_repository_grant: String,
         #[arg(long, default_value = "main")]
@@ -196,25 +198,30 @@ enum TeamAction {
         /// Team name
         name: String,
     },
-    /// Switch active team
-    Switch {
-        /// Team slug
-        slug: String,
-    },
     /// List team members
-    Members,
-    /// Invite a user to your team
+    Members {
+        /// Team slug or ID (defaults to your only team)
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Invite a user to a team
     Invite {
         /// Email address
         email: String,
         /// Role (admin, member, viewer)
         #[arg(long, default_value = "member")]
         role: String,
+        /// Team slug or ID (defaults to your only team)
+        #[arg(long)]
+        team: Option<String>,
     },
-    /// Remove a member from your team
+    /// Remove a member from a team
     Remove {
         /// GitHub login of the member
         user: String,
+        /// Team slug or ID (defaults to your only team)
+        #[arg(long)]
+        team: Option<String>,
     },
 }
 
@@ -332,13 +339,13 @@ async fn main() -> eyre::Result<()> {
 
     match cli.command {
         Commands::Functions { action } => functions::run(action).await,
-        Commands::GithubRepos { team } => cmd_github_repos(&team).await,
+        Commands::GithubRepos { team } => cmd_github_repos(team.as_deref()).await,
         Commands::CreateProject {
             name,
             team,
             github_repository_grant,
             branch,
-        } => cmd_create_project(&name, &team, &github_repository_grant, &branch).await,
+        } => cmd_create_project(&name, team.as_deref(), &github_repository_grant, &branch).await,
         Commands::Db { action } => database::run(action).await,
         Commands::Init { api, key } => cmd_init(api, key).await,
         Commands::Login { api } => cmd_login(api).await,
@@ -1180,39 +1187,10 @@ async fn cmd_teams(action: TeamAction) -> eyre::Result<()> {
                 std::process::exit(1);
             }
         }
-        TeamAction::Switch { slug } => {
-            let body = serde_json::json!({"slug": &slug});
-            let resp = client
-                .post(format!("{}/api/teams/switch", base))
-                .header(AUTHORIZATION, &auth)
-                .header(CONTENT_TYPE, "application/json")
-                .json(&body)
-                .send()
-                .await?;
-            if resp.status().is_success() {
-                println!("Switched to team '{}'", slug);
-            } else {
-                let err = resp.text().await?;
-                eprintln!("Error: {}", err);
-                std::process::exit(1);
-            }
-        }
-        TeamAction::Members => {
-            let teams_resp = client
-                .get(format!("{}/api/teams", base))
-                .header(AUTHORIZATION, &auth)
-                .send()
-                .await?;
-            if !teams_resp.status().is_success() {
-                eprintln!("Error fetching teams");
-                std::process::exit(1);
-            }
-            let teams: Vec<serde_json::Value> = teams_resp.json().await?;
-            let team_slug = teams.first().and_then(|t| t["slug"].as_str()).unwrap_or("");
-            if team_slug.is_empty() {
-                eprintln!("No teams found");
-                std::process::exit(1);
-            }
+        TeamAction::Members { team } => {
+            let team_slug = &resolve_team(&client, base, &auth, team.as_deref())
+                .await?
+                .slug;
             let resp = client
                 .get(format!("{}/api/teams/{}/members", base, team_slug))
                 .header(AUTHORIZATION, &auth)
@@ -1233,18 +1211,10 @@ async fn cmd_teams(action: TeamAction) -> eyre::Result<()> {
                 std::process::exit(1);
             }
         }
-        TeamAction::Invite { email, role } => {
-            let teams_resp = client
-                .get(format!("{}/api/teams", base))
-                .header(AUTHORIZATION, &auth)
-                .send()
-                .await?;
-            let teams: Vec<serde_json::Value> = teams_resp.json().await?;
-            let team_slug = teams.first().and_then(|t| t["slug"].as_str()).unwrap_or("");
-            if team_slug.is_empty() {
-                eprintln!("No teams found");
-                std::process::exit(1);
-            }
+        TeamAction::Invite { email, role, team } => {
+            let team_slug = &resolve_team(&client, base, &auth, team.as_deref())
+                .await?
+                .slug;
             let body = serde_json::json!({"email": &email, "role": &role});
             let resp = client
                 .post(format!("{}/api/teams/{}/invitations", base, team_slug))
@@ -1266,18 +1236,10 @@ async fn cmd_teams(action: TeamAction) -> eyre::Result<()> {
                 std::process::exit(1);
             }
         }
-        TeamAction::Remove { user } => {
-            let teams_resp = client
-                .get(format!("{}/api/teams", base))
-                .header(AUTHORIZATION, &auth)
-                .send()
-                .await?;
-            let teams: Vec<serde_json::Value> = teams_resp.json().await?;
-            let team_slug = teams.first().and_then(|t| t["slug"].as_str()).unwrap_or("");
-            if team_slug.is_empty() {
-                eprintln!("No teams found");
-                std::process::exit(1);
-            }
+        TeamAction::Remove { user, team } => {
+            let team_slug = &resolve_team(&client, base, &auth, team.as_deref())
+                .await?
+                .slug;
             let member_resp = client
                 .get(format!("{}/api/teams/{}/members", base, team_slug))
                 .header(AUTHORIZATION, &auth)
@@ -1314,14 +1276,15 @@ async fn cmd_teams(action: TeamAction) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn cmd_github_repos(team: &str) -> eyre::Result<()> {
+async fn cmd_github_repos(team: Option<&str>) -> eyre::Result<()> {
     let config = load_config()?;
-    let response = reqwest::Client::new()
-        .get(format!(
-            "{}/api/teams/{team}/github/grants",
-            config.api_url.trim_end_matches('/')
-        ))
-        .header(AUTHORIZATION, require_auth_header(&config))
+    let client = reqwest::Client::new();
+    let base = config.api_url.trim_end_matches('/');
+    let auth = require_auth_header(&config);
+    let team = resolve_team(&client, base, &auth, team).await?.id;
+    let response = client
+        .get(format!("{base}/api/teams/{team}/github/grants"))
+        .header(AUTHORIZATION, &auth)
         .send()
         .await?;
     if !response.status().is_success() {
@@ -1342,15 +1305,102 @@ async fn cmd_github_repos(team: &str) -> eyre::Result<()> {
     }
     Ok(())
 }
-async fn cmd_create_project(name: &str, team: &str, grant: &str, branch: &str) -> eyre::Result<()> {
+async fn cmd_create_project(
+    name: &str,
+    team: Option<&str>,
+    grant: &str,
+    branch: &str,
+) -> eyre::Result<()> {
     let config = load_config()?;
-    let response=reqwest::Client::new().post(format!("{}/api/projects",config.api_url.trim_end_matches('/'))).header(AUTHORIZATION,require_auth_header(&config)).json(&serde_json::json!({"name":name,"team_id":team,"github_repository_grant_id":grant,"branch":branch})).send().await?;
+    let client = reqwest::Client::new();
+    let base = config.api_url.trim_end_matches('/');
+    let auth = require_auth_header(&config);
+    let team = resolve_team(&client, base, &auth, team).await?.id;
+    let response = client
+        .post(format!("{base}/api/projects"))
+        .header(AUTHORIZATION, &auth)
+        .json(&serde_json::json!({"name":name,"team_id":team,"github_repository_grant_id":grant,"branch":branch}))
+        .send()
+        .await?;
     if !response.status().is_success() {
         eyre::bail!("project creation failed: {}", response.status());
     }
     let project: serde_json::Value = response.json().await?;
     println!("Created project {}", project["id"].as_str().unwrap_or(""));
     Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+struct SelectedTeam {
+    id: String,
+    slug: String,
+}
+
+/// Picks a team by slug or ID, or the only team when none is named.
+fn select_team(teams: &[serde_json::Value], wanted: Option<&str>) -> eyre::Result<SelectedTeam> {
+    let field = |t: &serde_json::Value, key: &str| t[key].as_str().unwrap_or("").to_owned();
+    let found = match wanted {
+        Some(wanted) => teams
+            .iter()
+            .find(|t| field(t, "slug") == wanted || field(t, "id") == wanted)
+            .ok_or_else(|| eyre::eyre!("team '{wanted}' not found among your teams"))?,
+        None => match teams {
+            [] => eyre::bail!("you are not a member of any team"),
+            [only] => only,
+            _ => {
+                let slugs: Vec<_> = teams.iter().map(|t| field(t, "slug")).collect();
+                eyre::bail!(
+                    "you belong to several teams; choose one with --team ({})",
+                    slugs.join(", ")
+                )
+            }
+        },
+    };
+    Ok(SelectedTeam {
+        id: field(found, "id"),
+        slug: field(found, "slug"),
+    })
+}
+
+async fn resolve_team(
+    client: &reqwest::Client,
+    base: &str,
+    auth: &str,
+    wanted: Option<&str>,
+) -> eyre::Result<SelectedTeam> {
+    let response = client
+        .get(format!("{base}/api/teams"))
+        .header(AUTHORIZATION, auth)
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        eyre::bail!("listing teams failed: {}", response.status());
+    }
+    let teams: Vec<serde_json::Value> = response.json().await?;
+    select_team(&teams, wanted)
+}
+
+#[cfg(test)]
+mod team_selection_tests {
+    use super::*;
+
+    #[test]
+    fn selects_by_slug_or_id_or_sole_team() {
+        let a = serde_json::json!({"id": "id-a", "slug": "alpha"});
+        let b = serde_json::json!({"id": "id-b", "slug": "beta"});
+        let both = [a.clone(), b];
+        let alpha = SelectedTeam {
+            id: "id-a".into(),
+            slug: "alpha".into(),
+        };
+        assert_eq!(select_team(&both, Some("alpha")).unwrap(), alpha);
+        assert_eq!(select_team(&both, Some("id-a")).unwrap(), alpha);
+        assert_eq!(select_team(&[a], None).unwrap(), alpha);
+        let error = select_team(&both, None).unwrap_err().to_string();
+        assert!(error.contains("alpha, beta"), "{error}");
+        assert!(select_team(&both, Some("gamma")).is_err());
+        assert!(select_team(&[], None).is_err());
+    }
 }
 
 #[cfg(test)]

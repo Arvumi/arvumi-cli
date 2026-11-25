@@ -73,8 +73,9 @@ arvumi functions config
 arvumi functions config --timeout-seconds 60 --memory-mib 512
 
 arvumi teams list
-arvumi github-repos --team <team-uuid>
-arvumi create-project my-app --team <team-uuid> --github-repository-grant <grant-uuid>
+arvumi teams members --team <team-slug>   # --team: slug or ID; optional with one team
+arvumi github-repos --team <team-slug>
+arvumi create-project my-app --team <team-slug> --github-repository-grant <grant-uuid>
 ```
 
 Use `arvumi <command> --help` to see arguments and subcommands. Server permissions,
