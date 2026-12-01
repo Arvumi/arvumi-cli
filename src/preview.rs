@@ -2,10 +2,13 @@ use clap::{Args, Subcommand};
 use serde::Deserialize;
 
 #[derive(Args)]
-pub struct ProjectArg {
+pub struct Common {
     /// Project ID (optional, reads from .arvumi file if exists)
     #[arg(long)]
     project: Option<String>,
+    /// Print the raw JSON response
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -13,25 +16,22 @@ pub enum Action {
     /// Show whether protection is on and the current password
     Show {
         #[command(flatten)]
-        project: ProjectArg,
-        /// Print the raw JSON response
-        #[arg(long)]
-        json: bool,
+        common: Common,
     },
     /// Require a password for every non-production deployment
     Enable {
         #[command(flatten)]
-        project: ProjectArg,
+        common: Common,
     },
     /// Make non-production deployments public again
     Disable {
         #[command(flatten)]
-        project: ProjectArg,
+        common: Common,
     },
     /// Replace the password now; anyone signed in to a preview must re-enter it
     Rotate {
         #[command(flatten)]
-        project: ProjectArg,
+        common: Common,
     },
 }
 
@@ -77,11 +77,11 @@ fn describe(protection: &Protection) -> String {
 }
 
 pub async fn run(action: Action) -> eyre::Result<()> {
-    let (Action::Show { project, .. }
-    | Action::Enable { project }
-    | Action::Disable { project }
-    | Action::Rotate { project }) = &action;
-    let project = project
+    let (Action::Show { common }
+    | Action::Enable { common }
+    | Action::Disable { common }
+    | Action::Rotate { common }) = &action;
+    let project = common
         .project
         .clone()
         .or_else(super::read_project_link)
@@ -105,7 +105,7 @@ pub async fn run(action: Action) -> eyre::Result<()> {
     let status = response.status();
     let text = response.text().await?;
     eyre::ensure!(status.is_success(), "{status}: {text}");
-    if matches!(action, Action::Show { json: true, .. }) {
+    if common.json {
         println!("{text}");
         return Ok(());
     }
@@ -122,39 +122,29 @@ pub async fn run(action: Action) -> eyre::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn project() -> ProjectArg {
-        ProjectArg { project: None }
+    fn common() -> Common {
+        Common {
+            project: None,
+            json: false,
+        }
     }
     #[test]
     fn actions_map_to_endpoints() {
         let cases = [
+            (Action::Show { common: common() }, "GET", "", None),
             (
-                Action::Show {
-                    project: project(),
-                    json: false,
-                },
-                "GET",
-                "",
-                None,
-            ),
-            (
-                Action::Enable { project: project() },
+                Action::Enable { common: common() },
                 "PUT",
                 "",
                 Some(serde_json::json!({"enabled": true})),
             ),
             (
-                Action::Disable { project: project() },
+                Action::Disable { common: common() },
                 "PUT",
                 "",
                 Some(serde_json::json!({"enabled": false})),
             ),
-            (
-                Action::Rotate { project: project() },
-                "POST",
-                "/rotate",
-                None,
-            ),
+            (Action::Rotate { common: common() }, "POST", "/rotate", None),
         ];
         for (action, method, suffix, body) in cases {
             let (m, s, b) = request(&action);

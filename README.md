@@ -88,6 +88,7 @@ arvumi preview-protection enable    # require a password on non-production deplo
 arvumi preview-protection show      # current password and when it rotates
 arvumi preview-protection rotate    # replace the password now
 arvumi preview-protection disable
+arvumi preview-protection rotate --json   # any action can print the raw JSON
 ```
 
 Arvumi generates the password and rotates it every Monday at 00:00 UTC. Anyone
