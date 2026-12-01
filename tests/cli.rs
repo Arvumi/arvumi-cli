@@ -22,6 +22,7 @@ fn help_and_version_work_without_configuration() {
         vec!["login", "--help"],
         vec!["db", "connect", "--help"],
         vec!["environments", "create", "--help"],
+        vec!["preview-protection", "show", "--help"],
     ] {
         let output = run(&args, dir.path());
         assert!(output.status.success(), "{args:?}: {output:?}");

@@ -81,6 +81,20 @@ arvumi create-project my-app --team <team-slug> --github-repository-grant <grant
 Use `arvumi <command> --help` to see arguments and subcommands. Server permissions,
 resource limits, and your project's framework support still apply.
 
+## Preview password protection
+
+```sh
+arvumi preview-protection enable    # require a password on non-production deployments
+arvumi preview-protection show      # current password and when it rotates
+arvumi preview-protection rotate    # replace the password now
+arvumi preview-protection disable
+arvumi preview-protection rotate --json   # any action can print the raw JSON
+```
+
+Arvumi generates the password and rotates it every Monday at 00:00 UTC. Anyone
+with access to the project can show it; team owners, admins and members can change
+protection.
+
 ## Database access
 
 ```sh
