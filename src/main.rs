@@ -1,5 +1,6 @@
 mod database;
 mod functions;
+mod preview;
 use clap::{Parser, Subcommand};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,11 @@ enum Commands {
     Functions {
         #[command(subcommand)]
         action: functions::Action,
+    },
+    /// Password-protect preview deployments; passwords rotate every Monday 00:00 UTC
+    PreviewProtection {
+        #[command(subcommand)]
+        action: preview::Action,
     },
     /// List repositories granted to a team
     GithubRepos {
@@ -339,6 +345,7 @@ async fn main() -> eyre::Result<()> {
 
     match cli.command {
         Commands::Functions { action } => functions::run(action).await,
+        Commands::PreviewProtection { action } => preview::run(action).await,
         Commands::GithubRepos { team } => cmd_github_repos(team.as_deref()).await,
         Commands::CreateProject {
             name,

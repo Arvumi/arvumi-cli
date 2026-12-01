@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `arvumi preview-protection` shows, enables, disables and rotates weekly preview passwords.
+
 ## 0.1.2
 
 Initial crates.io release candidate:
