@@ -4,6 +4,7 @@
 
 - `.arvumi` is now a TOML file (`[project] id = "..."`). `arvumi link` requires a
   project UUID; re-run it in directories linked with an earlier version.
+- `arvumi preview-protection` shows, enables, disables and rotates weekly preview passwords.
 
 ## 0.1.2
 
