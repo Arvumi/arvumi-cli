@@ -35,7 +35,7 @@ pub enum Action {
     },
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize)]
 struct Protection {
     enabled: bool,
     password: Option<String>,
@@ -69,7 +69,9 @@ fn describe(protection: &Protection) -> String {
                 .with_timezone(&chrono::Local)
                 .format("%a %b %-d %Y, %H:%M %Z")
         ),
-        _ if protection.enabled => "Preview protection: on (no password available)".into(),
+        _ if protection.enabled => {
+            "Preview protection: on, but no password is available; run `arvumi preview-protection rotate`".into()
+        }
         _ => "Preview protection: off".into(),
     }
 }
@@ -84,6 +86,8 @@ pub async fn run(action: Action) -> eyre::Result<()> {
         .clone()
         .or_else(super::read_project_link)
         .ok_or_else(|| eyre::eyre!("Use --project or run 'arvumi link <project-id>' first"))?;
+    let project = uuid::Uuid::parse_str(&project)
+        .map_err(|_| eyre::eyre!("Project ID must be a UUID, got {project:?}"))?;
     let config = super::load_config()?;
     let (method, suffix, body) = request(&action);
     let url = format!(
@@ -101,10 +105,12 @@ pub async fn run(action: Action) -> eyre::Result<()> {
     let status = response.status();
     let text = response.text().await?;
     eyre::ensure!(status.is_success(), "{status}: {text}");
-    let protection: Protection = serde_json::from_str(&text)?;
     if matches!(action, Action::Show { json: true, .. }) {
-        println!("{}", serde_json::to_string_pretty(&protection)?);
-    } else {
+        println!("{text}");
+        return Ok(());
+    }
+    let protection: Protection = serde_json::from_str(&text)?;
+    {
         println!("{}", describe(&protection));
         if matches!(action, Action::Show { .. }) && !protection.can_manage {
             println!("You can view but not change preview protection for this project.");
