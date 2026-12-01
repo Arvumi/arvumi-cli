@@ -81,11 +81,7 @@ pub async fn run(action: Action) -> eyre::Result<()> {
     | Action::Enable { common }
     | Action::Disable { common }
     | Action::Rotate { common }) = &action;
-    let project = common
-        .project
-        .clone()
-        .or_else(super::read_project_link)
-        .ok_or_else(|| eyre::eyre!("Use --project or run 'arvumi link <project-id>' first"))?;
+    let project = crate::link::project_or_linked(common.project.clone())?;
     let project = uuid::Uuid::parse_str(&project)
         .map_err(|_| eyre::eyre!("Project ID must be a UUID, got {project:?}"))?;
     let config = super::load_config()?;

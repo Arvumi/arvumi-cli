@@ -125,6 +125,13 @@ The file contains credentials in plaintext; keep it private. On Unix the CLI
 creates it with mode `0600` and refuses a symlink at that path. Windows uses the
 configuration directory's inherited access permissions.
 
-`arvumi link` writes the project UUID to `.arvumi` in the current directory.
+`arvumi link` writes the project link to `.arvumi` in the current directory, a
+TOML file:
+
+```toml
+[project]
+id = "a8c9199b-69df-4cec-9b97-933159780d60"
+```
+
 Add `.arvumi` to your project's `.gitignore` if links differ between developers (uncommon).
 

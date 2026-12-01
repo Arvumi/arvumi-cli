@@ -33,6 +33,7 @@ futures-util = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 libc = "0.2"
+toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3"
