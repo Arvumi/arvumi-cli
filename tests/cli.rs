@@ -37,8 +37,9 @@ fn linking_is_local_and_invalid_commands_fail() {
     assert!(run(&["link", project], dir.path()).status.success());
     assert_eq!(
         std::fs::read_to_string(dir.path().join(".arvumi")).unwrap(),
-        project
+        format!("[project]\nid = \"{project}\"\n")
     );
+    assert!(!run(&["link", "my-app"], dir.path()).status.success());
     for args in [
         vec!["not-a-command"],
         vec!["env", "list"],

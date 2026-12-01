@@ -1,5 +1,6 @@
 mod database;
 mod functions;
+mod link;
 use clap::{Parser, Subcommand};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -77,7 +78,7 @@ enum Commands {
         message: Option<String>,
     },
     /// Link the current directory to a project
-    Link { project_id: String },
+    Link { project_id: uuid::Uuid },
     /// Stream build logs for a deployment
     Logs { deployment_id: String },
     /// List deployments for a project
@@ -295,28 +296,6 @@ fn save_config(config: &ArvumiConfig) -> eyre::Result<()> {
     Ok(())
 }
 
-fn project_link_path() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".arvumi")
-}
-
-fn read_project_link() -> Option<String> {
-    let path = project_link_path();
-    if path.exists() {
-        std::fs::read_to_string(&path)
-            .ok()
-            .map(|s| s.trim().to_string())
-    } else {
-        None
-    }
-}
-
-fn write_project_link(project_id: &str) -> eyre::Result<()> {
-    std::fs::write(project_link_path(), project_id)?;
-    Ok(())
-}
-
 fn current_git_branch() -> Option<String> {
     std::process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -355,7 +334,7 @@ async fn main() -> eyre::Result<()> {
             commit,
             message,
         } => cmd_deploy(project, branch, commit, message).await,
-        Commands::Link { project_id } => cmd_link(&project_id),
+        Commands::Link { project_id } => cmd_link(project_id),
         Commands::Logs { deployment_id } => cmd_logs(&deployment_id).await,
         Commands::List { project_id } => cmd_list(&project_id).await,
         Commands::Config => cmd_config(),
@@ -436,10 +415,7 @@ async fn cmd_deploy(
     let config = load_config()?;
     let client = reqwest::Client::new();
 
-    let project_id = project.or_else(read_project_link).unwrap_or_else(|| {
-        eprintln!("No project specified. Use --project or run 'arvumi link <project-id>' first.");
-        std::process::exit(1);
-    });
+    let project_id = link::project_or_linked(project)?;
 
     let branch = branch.or_else(current_git_branch);
 
@@ -487,8 +463,8 @@ async fn cmd_deploy(
     Ok(())
 }
 
-fn cmd_link(project_id: &str) -> eyre::Result<()> {
-    write_project_link(project_id)?;
+fn cmd_link(project_id: uuid::Uuid) -> eyre::Result<()> {
+    link::ProjectLink::new(project_id).save()?;
     println!("Linked to project {}", project_id);
     Ok(())
 }
@@ -603,10 +579,7 @@ async fn cmd_env(
     let config = load_config()?;
     let client = reqwest::Client::new();
 
-    let project_id = project.or_else(read_project_link).unwrap_or_else(|| {
-        eprintln!("No project specified. Use --project or run 'arvumi link <project-id>' first.");
-        std::process::exit(1);
-    });
+    let project_id = link::project_or_linked(project)?;
 
     match action {
         EnvAction::List => {
@@ -724,10 +697,7 @@ async fn cmd_domain(project: Option<String>, action: DomainAction) -> eyre::Resu
     let config = load_config()?;
     let client = reqwest::Client::new();
 
-    let project_id = project.or_else(read_project_link).unwrap_or_else(|| {
-        eprintln!("No project specified. Use --project or run 'arvumi link <project-id>' first.");
-        std::process::exit(1);
-    });
+    let project_id = link::project_or_linked(project)?;
 
     match action {
         DomainAction::List => {
@@ -981,10 +951,7 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
     let config = load_config()?;
     let client = reqwest::Client::new();
 
-    let project_id = project.or_else(read_project_link).unwrap_or_else(|| {
-        eprintln!("No project specified. Use --project or run 'arvumi link <project-id>' first.");
-        std::process::exit(1);
-    });
+    let project_id = link::project_or_linked(project)?;
 
     match action {
         EnvironmentsAction::List => {

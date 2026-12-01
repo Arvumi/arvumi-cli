@@ -60,9 +60,7 @@ pub async fn run(action: Action) -> eyre::Result<()> {
         reset_memory,
         tmp_size_mib,
     } = action;
-    let project = project
-        .or_else(super::read_project_link)
-        .ok_or_else(|| eyre::eyre!("Use --project or run 'arvumi link <project-id>' first"))?;
+    let project = crate::link::project_or_linked(project)?;
     let config = super::load_config()?;
     let url = format!(
         "{}/api/projects/{project}/function-settings",

@@ -1,5 +1,5 @@
 //! Loopback PostgreSQL listener carried by authenticated WSS sessions.
-use crate::{ArvumiConfig, load_config, read_project_link, require_auth_header};
+use crate::{ArvumiConfig, link, load_config, require_auth_header};
 use chrono::{DateTime, Utc};
 use clap::Subcommand;
 use futures_util::{SinkExt, StreamExt};
@@ -102,9 +102,7 @@ async fn project(
     auth: &str,
     project: Option<String>,
 ) -> eyre::Result<uuid::Uuid> {
-    let value = project
-        .or_else(read_project_link)
-        .ok_or_else(|| eyre::eyre!("Specify a project or run arvumi link first"))?;
+    let value = link::project_or_linked(project)?;
     if let Ok(id) = value.parse() {
         return Ok(id);
     }
