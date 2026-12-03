@@ -1070,6 +1070,8 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
                 config.api_url.trim_end_matches('/'),
                 project_id
             );
+            // Fetch the domain first so a failure cannot follow a successful create.
+            let domain = deployment_domain(&client, &config).await?;
             let body = serde_json::json!({
                 "name": &name,
                 "branch": &branch,
@@ -1086,7 +1088,6 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
             if resp.status().is_success() {
                 let e: serde_json::Value = resp.json().await?;
                 let sub = e["subdomain"].as_str().unwrap_or("?");
-                let domain = deployment_domain(&client, &config).await?;
                 println!(
                     "Created environment '{}' for branch '{}' at {}.{}",
                     name, branch, sub, domain
