@@ -2,6 +2,7 @@ mod database;
 mod functions;
 mod link;
 mod preview;
+mod table;
 use clap::{Parser, Subcommand};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -88,8 +89,9 @@ enum Commands {
     Logs { deployment_id: String },
     /// List deployments for a project
     List {
-        /// Project ID
-        project_id: String,
+        /// Project ID (optional, reads from .arvumi file if exists)
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Show current configuration
     Config,
@@ -342,7 +344,7 @@ async fn main() -> eyre::Result<()> {
         } => cmd_deploy(project, branch, commit, message).await,
         Commands::Link { project_id } => cmd_link(project_id),
         Commands::Logs { deployment_id } => cmd_logs(&deployment_id).await,
-        Commands::List { project_id } => cmd_list(&project_id).await,
+        Commands::List { project } => cmd_list(project).await,
         Commands::Config => cmd_config(),
         Commands::Env {
             project,
@@ -534,7 +536,8 @@ async fn stream_logs(config: &ArvumiConfig, deployment_id: &str) -> eyre::Result
     Ok(())
 }
 
-async fn cmd_list(project_id: &str) -> eyre::Result<()> {
+async fn cmd_list(project: Option<String>) -> eyre::Result<()> {
+    let project_id = link::project_or_linked(project)?;
     let config = load_config()?;
     let client = reqwest::Client::new();
 
@@ -555,18 +558,7 @@ async fn cmd_list(project_id: &str) -> eyre::Result<()> {
         if deployments.is_empty() {
             println!("No deployments found.");
         } else {
-            println!(
-                "{:<12} {:<12} {:<36} {:<}",
-                "STATUS", "ID", "DOMAIN", "DATE"
-            );
-            println!("{}", "-".repeat(80));
-            for dep in &deployments {
-                let status = dep["status"].as_str().unwrap_or("?");
-                let id = dep["id"].as_str().unwrap_or("?");
-                let domain = dep["domain"].as_str().unwrap_or("?");
-                let _ts = dep["created_at"].as_i64().unwrap_or(0);
-                println!("{:<12} {:<12} {:<36}", status, id, domain);
-            }
+            print!("{}", deployments_table(&deployments));
         }
     } else {
         let error = resp.text().await?;
@@ -575,6 +567,91 @@ async fn cmd_list(project_id: &str) -> eyre::Result<()> {
     }
 
     Ok(())
+}
+
+/// Renders deployments from `GET /api/projects/:id/deployments` as a table.
+fn deployments_table(deployments: &[serde_json::Value]) -> String {
+    let rows: Vec<Vec<String>> = deployments
+        .iter()
+        .map(|dep| {
+            let field = |name: &str| dep[name].as_str().unwrap_or("?").to_string();
+            vec![
+                field("status"),
+                field("id"),
+                field("domain"),
+                format_timestamp(&dep["created_at"]),
+            ]
+        })
+        .collect();
+    table::render(&["STATUS", "ID", "DOMAIN", "DATE"], &rows)
+}
+
+/// Formats an RFC 3339 timestamp from the API as `YYYY-MM-DD HH:MM UTC`.
+fn format_timestamp(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| {
+            t.with_timezone(&chrono::Utc)
+                .format("%Y-%m-%d %H:%M UTC")
+                .to_string()
+        })
+        .unwrap_or_else(|| "?".to_string())
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn list_defaults_to_linked_project() {
+        match Cli::try_parse_from(["arvumi", "list"]).unwrap().command {
+            Commands::List { project } => assert_eq!(project, None),
+            _ => panic!("expected list command"),
+        }
+        match Cli::try_parse_from(["arvumi", "list", "--project", "p"])
+            .unwrap()
+            .command
+        {
+            Commands::List { project } => assert_eq!(project.as_deref(), Some("p")),
+            _ => panic!("expected list command"),
+        }
+    }
+
+    #[test]
+    fn formats_api_timestamps() {
+        let ts = |s: &str| format_timestamp(&serde_json::json!(s));
+        assert_eq!(ts("2026-12-06T14:03:27.123456Z"), "2026-12-06 14:03 UTC");
+        assert_eq!(ts("2026-12-06T09:03:27-05:00"), "2026-12-06 14:03 UTC");
+        assert_eq!(ts("not a date"), "?");
+        assert_eq!(format_timestamp(&serde_json::Value::Null), "?");
+    }
+
+    #[test]
+    fn deployments_table_aligns_long_values() {
+        let deployments = vec![
+            serde_json::json!({
+                "id": "0193a5e2-7c1f-7d3a-9b2e-4f5a6b7c8d9e",
+                "status": "ready",
+                "domain": "my-project-git-feature-very-long-branch-name.arvumi.app",
+                "created_at": "2026-12-06T14:03:27.123456Z",
+            }),
+            serde_json::json!({
+                "id": "0193a5e2-7c1f-7d3a-9b2e-000000000000",
+                "status": "building",
+                "domain": "short.arvumi.app",
+                "created_at": "2026-12-05T08:00:00Z",
+            }),
+        ];
+        let out = deployments_table(&deployments);
+        let lines: Vec<&str> = out.lines().collect();
+        let date_col = lines[0].find("DATE").unwrap();
+        for line in [lines[2], lines[3]] {
+            assert_eq!(line.find("2026-12-0"), Some(date_col), "{out}");
+        }
+        assert!(lines[2].contains("very-long-branch-name.arvumi.app  2026-12-06 14:03 UTC"));
+        assert!(lines[3].starts_with("building  0193a5e2-"), "{out}");
+    }
 }
 
 async fn cmd_env(

@@ -45,7 +45,7 @@ with a repository grant configured in your team's settings. Then:
 ```sh
 arvumi link <project-uuid>
 arvumi deploy
-arvumi list <project-uuid>
+arvumi list
 arvumi logs <deployment-uuid>
 ```
 
