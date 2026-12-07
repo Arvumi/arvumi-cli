@@ -43,10 +43,14 @@ struct CreatedSession {
 
 #[derive(Subcommand)]
 pub enum Action {
-    /// Open a local SQL connection; defaults to read-only for 30 minutes
+    /// Open a local SQL connection; read-only unless --write, for 30 minutes
+    #[command(
+        override_usage = "arvumi db connect --environment <ENVIRONMENT> [--write] [--port <PORT>] [PROJECT]"
+    )]
     Connect {
         /// Project name or UUID (defaults to the linked project)
         project: Option<String>,
+        /// Environment whose database to open, e.g. production
         #[arg(long)]
         environment: String,
         /// Allow writes and migrations (team owner/admin required)
@@ -227,6 +231,11 @@ pub async fn run(action: Action) -> eyre::Result<()> {
                 if write { "write" } else { "read-only" },
                 session.session.expires_at
             );
+            if !write {
+                println!(
+                    "Writes are blocked; reconnect with --write to allow writes and migrations."
+                );
+            }
             println!(
                 "psql 'postgresql://{}:{}@127.0.0.1:{}/{}?sslmode=disable'",
                 session.session.role_name,
