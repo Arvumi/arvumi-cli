@@ -5,6 +5,8 @@
 - `.arvumi` is now a TOML file (`[project] id = "..."`). `arvumi link` requires a
   project UUID; re-run it in directories linked with an earlier version.
 - `arvumi preview-protection` shows, enables, disables and rotates weekly preview passwords.
+- `arvumi environments` shows URLs on the deployment domain reported by the
+  installation's `/api/platform`, so it works with any Arvumi installation.
 
 ## 0.1.2
 

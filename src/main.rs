@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const DEFAULT_API_URL: &str = "https://app.arvumi.com";
-const DEPLOYMENT_DOMAIN: &str = "arvumi.app";
 
 #[derive(Parser)]
 #[command(
@@ -954,6 +953,44 @@ async fn cmd_domain(project: Option<String>, action: DomainAction) -> eyre::Resu
     Ok(())
 }
 
+/// Returns a lowercase DNS name, or `None` for anything else.
+fn valid_domain(value: &str) -> Option<&str> {
+    let labels_ok = value.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    });
+    (labels_ok && value.contains('.') && value.len() <= 253).then_some(value)
+}
+
+/// The installation's deployment domain, as reported by its API.
+async fn deployment_domain(
+    client: &reqwest::Client,
+    config: &ArvumiConfig,
+) -> eyre::Result<String> {
+    #[derive(Deserialize)]
+    struct Platform {
+        deployment_domain: String,
+    }
+    let platform: Platform = client
+        .get(format!(
+            "{}/api/platform",
+            config.api_url.trim_end_matches('/')
+        ))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    valid_domain(&platform.deployment_domain)
+        .map(str::to_owned)
+        .ok_or_else(|| eyre::eyre!("The API returned an invalid deployment domain"))
+}
+
 async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -> eyre::Result<()> {
     let config = load_config()?;
     let client = reqwest::Client::new();
@@ -992,11 +1029,9 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
                     .error_for_status()?
                     .json()
                     .await?;
-                let production_url = format!(
-                    "https://{}.{}",
-                    project.name.to_ascii_lowercase(),
-                    DEPLOYMENT_DOMAIN
-                );
+                let domain = deployment_domain(&client, &config).await?;
+                let production_url =
+                    format!("https://{}.{}", project.name.to_ascii_lowercase(), domain);
                 println!("{:<30} {:<20} {:<30}", "NAME", "BRANCH", "URL");
                 println!(
                     "{:<30} {:<20} {:<30}",
@@ -1010,7 +1045,7 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
                     let name = e["name"].as_str().unwrap_or("?");
                     let branch = e["branch"].as_str().unwrap_or("?");
                     let subdomain = e["subdomain"].as_str().unwrap_or("?");
-                    let url = format!("{}.{}", subdomain, DEPLOYMENT_DOMAIN);
+                    let url = format!("{}.{}", subdomain, domain);
                     println!("{:<30} {:<20} {:<30}", name, branch, url);
                 }
                 println!(
@@ -1035,6 +1070,8 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
                 config.api_url.trim_end_matches('/'),
                 project_id
             );
+            // Fetch the domain first so a failure cannot follow a successful create.
+            let domain = deployment_domain(&client, &config).await?;
             let body = serde_json::json!({
                 "name": &name,
                 "branch": &branch,
@@ -1053,7 +1090,7 @@ async fn cmd_environments(project: Option<String>, action: EnvironmentsAction) -
                 let sub = e["subdomain"].as_str().unwrap_or("?");
                 println!(
                     "Created environment '{}' for branch '{}' at {}.{}",
-                    name, branch, sub, DEPLOYMENT_DOMAIN
+                    name, branch, sub, domain
                 );
             } else {
                 let error = resp.text().await?;
@@ -1479,5 +1516,28 @@ mod login_tests {
             login_api_url(Some(DEFAULT_API_URL.into()), &path).unwrap(),
             DEFAULT_API_URL
         );
+    }
+}
+
+#[cfg(test)]
+mod domain_tests {
+    use super::valid_domain;
+
+    #[test]
+    fn accepts_only_lowercase_dns_names() {
+        for domain in ["arvumi.app", "apps.arvumi-dev.com"] {
+            assert_eq!(valid_domain(domain), Some(domain));
+        }
+        for domain in [
+            "",
+            "arvumi",
+            "Arvumi.app",
+            "-x.app",
+            "a..app",
+            "x.app\u{1b}[2J",
+            "x.app/evil",
+        ] {
+            assert_eq!(valid_domain(domain), None, "{domain:?}");
+        }
     }
 }
